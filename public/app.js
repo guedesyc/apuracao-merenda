@@ -1615,6 +1615,19 @@ function renderConfig() {
     </section>
     <section class="panel">
       <div class="section-head">
+        <h2>Perfil Manutenção</h2>
+        <button class="secondary" id="add-manutencao" type="button">Novo usuário Manutenção</button>
+      </div>
+      <p class="status-line">O perfil Manutenção vê apenas o Controle de KM.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Nome</th><th>Usuário</th><th>Senha</th><th>Escolas</th><th>Ações</th></tr></thead>
+          <tbody>${state.db.users.filter(user => user.role === "manutencao" && user.active !== false).map(userRow).join("") || `<tr><td colspan="5">Nenhum usuário Manutenção.</td></tr>`}</tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="section-head">
         <h2>Vínculo por escola</h2>
         <button class="secondary" id="add-school" type="button">Adicionar Escola</button>
       </div>
@@ -1635,6 +1648,11 @@ function renderConfig() {
     const count = state.db.users.filter(user => user.role === "qualidade").length;
     state.db.users.push({ id: uid("user"), name: "Novo Qualidade", username: `qualidade${count + 1}`, password: "", role: "qualidade", active: true });
     saveDb("Usuário Qualidade criado. Defina nome, usuário e senha na tabela.");
+  });
+  $("#add-manutencao").addEventListener("click", () => {
+    const count = state.db.users.filter(user => user.role === "manutencao").length;
+    state.db.users.push({ id: uid("user"), name: "Novo Manutenção", username: `manutencao${count + 1}`, password: "", role: "manutencao", active: true });
+    saveDb("Usuário Manutenção criado. Defina nome, usuário e senha na tabela.");
   });
   $("#add-user").addEventListener("click", () => {
     state.db.users.push({ id: uid("user"), name: "Nova Nutricionista", username: `nutri${nutritionists().length + 1}`, password: "", role: "nutritionist", active: true });
