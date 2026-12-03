@@ -413,7 +413,10 @@ async function saveDb(message = "Salvo.") {
   state.message = "Salvando...";
   render();
   try {
-    await api("/api/save", { method: "POST", body: state.db });
+    // Coordenação: o servidor só grava usuários, escolas, vínculos e ajustes; os lançamentos não vão junto
+    // (o histórico inteiro passa do limite de envio e derrubava o salvamento das Configurações).
+    const body = state.user?.role === "admin" ? { ...state.db, entries: [], closures: [] } : state.db;
+    await api("/api/save", { method: "POST", body });
     const selectedMonth = state.selectedMonth;
     state.db = await api("/api/data");
     state.selectedMonth = selectedMonth;
