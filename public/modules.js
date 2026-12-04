@@ -1831,7 +1831,7 @@ function renderInventarioAdmin() {
   $("#inv-search").addEventListener("input", debounce(event => { ui.search = event.target.value; renderInventario(); focusEnd("#inv-search"); }, 250));
   document.querySelectorAll("[data-inv-show]").forEach(button => button.addEventListener("click", () => { ui.show = button.dataset.invShow; renderInventario(); }));
   document.querySelectorAll("[data-inv-price]").forEach(input => {
-    input.addEventListener("input", () => { input.value = input.value.replace(/[^\d,]/g, ""); });
+    input.addEventListener("input", () => { input.value = decimalTyping(input.value); });
     input.addEventListener("change", async () => {
       const id = input.dataset.invPrice;
       try {
@@ -2151,7 +2151,7 @@ function renderInventarioNutri() {
 
   const currentRows = () => Object.entries(ui.dirty[key()] || {}).map(([itemId, quantity]) => ({ itemId, quantity: String(quantity).trim() }));
   document.querySelectorAll("[data-inv-qty]").forEach(input => input.addEventListener("input", () => {
-    input.value = input.value.replace(/[^\d,]/g, "");
+    input.value = decimalTyping(input.value);
     const bucket = ui.dirty[key()] ||= {};
     bucket[input.dataset.invQty] = input.value;
     input.closest(".inv-line").classList.toggle("on", input.value.trim() !== "");
@@ -2376,6 +2376,13 @@ function orderNutriGroups(order) {
     schools: new Set(lines.map(line => line.schoolId)).size,
     adjustment: orderAdjustment(order, nutriId), status: orderNutriStatus(orderAdjustment(order, nutriId))
   })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+}
+
+// Celular: muitos teclados numéricos só têm ponto. O ponto vira vírgula e fica só uma vírgula.
+function decimalTyping(raw) {
+  const clean = String(raw).replace(/\./g, ",").replace(/[^\d,]/g, "");
+  const first = clean.indexOf(",");
+  return first === -1 ? clean : clean.slice(0, first + 1) + clean.slice(first + 1).replace(/,/g, "");
 }
 
 function parseAdj(raw) {
@@ -2765,7 +2772,7 @@ function renderAjustePedido() {
   if (locked) return;
   const byId = new Map(order.lines.map(line => [line.id, line]));
   document.querySelectorAll("[data-aped]").forEach(input => input.addEventListener("input", () => {
-    input.value = input.value.replace(/[^\d,]/g, "");
+    input.value = decimalTyping(input.value);
     draft[input.dataset.aped] = input.value;
     const line = byId.get(input.dataset.aped);
     const value = parseAdj(input.value);
@@ -3002,7 +3009,7 @@ function renderKmNutri() {
   const fuelDirty = (ui.fuelDirty ||= {})[month] ||= {};
   const countDirty = () => Object.keys(draft).length + Object.keys(fuelDirty).length;
   document.querySelectorAll("[data-fuel]").forEach(input => input.addEventListener("input", () => {
-    input.value = input.value.replace(/[^\d,]/g, "");
+    input.value = decimalTyping(input.value);
     (fuelDirty[input.dataset.fuel] ||= {})[input.dataset.field] = input.value;
     const save = $("#km-save");
     save.disabled = false;
@@ -3104,7 +3111,7 @@ function renderKmAdm() {
   $("#km-search").addEventListener("input", debounce(event => { ui.search = event.target.value; renderKm(); focusEnd("#km-search"); }, 250));
   $("#km-month").addEventListener("change", event => { ui.month = event.target.value || currentMonth(); ui.open = ""; renderKm(); });
   document.querySelectorAll("[data-fuel]").forEach(input => input.addEventListener("input", () => {
-    input.value = input.value.replace(/[^\d,]/g, "");
+    input.value = decimalTyping(input.value);
     const key = `${month}:${ui.open}`;
     ((ui.fuelDraft[key] ||= {})[input.dataset.fuel] ||= {})[input.dataset.field] = input.value;
     const button = document.querySelector(`[data-fuel-save="${ui.open}"]`);
@@ -3322,7 +3329,7 @@ function cardPricesPanel() {
 
 function bindCardPricesPanel() {
   document.querySelectorAll("[data-card-price]").forEach(input => {
-    input.addEventListener("input", () => { input.value = input.value.replace(/[^\d,]/g, ""); });
+    input.addEventListener("input", () => { input.value = decimalTyping(input.value); });
     input.addEventListener("change", () => {
       const value = Number(input.value.replace(",", "."));
       if (!Number.isFinite(value) || value < 0) return toast("Valor inválido.", "error");
