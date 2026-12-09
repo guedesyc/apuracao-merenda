@@ -821,6 +821,15 @@ td code { font-size: 12px; color: var(--muted); }
 .order-meta span { display: inline-flex; gap: 6px; align-items: center; }
 .order-meta .i { width: 14px; height: 14px; }
 .order-meta .grow { flex: 1; }
+/* Prazo do ajuste (data + horário de entrega) no pedido aberto da coordenação. */
+.order-deadline { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; margin: 0 0 12px; padding: 12px 14px; border-radius: 12px; background: var(--line-2, #f3f5f3); }
+.order-deadline .od-label { display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; font-size: 13px; }
+.order-deadline .od-label small { color: var(--muted); font-size: 12px; }
+.order-deadline .od-label .i { width: 14px; height: 14px; }
+.order-deadline .field { margin: 0; min-width: 150px; }
+.ontime { font-weight: 600; }
+.ontime.ok { color: #1f7a4c; }
+.ontime.late { color: #b3423c; }
 .school-row-head.as-div { grid-template-columns: minmax(200px, 1fr) auto minmax(150px, auto) auto auto; }
 .row-toggle { display: flex; justify-content: flex-start; align-items: center; gap: 12px; min-width: 0; padding: 0; border: 0; background: transparent; text-align: left; font-weight: 500; color: inherit; }
 .row-btns { display: inline-flex; align-items: center; gap: 6px; }
@@ -869,7 +878,11 @@ td code { font-size: 12px; color: var(--muted); }
 .km-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .km-table .cell-input { width: 130px; text-align: right; }
 .km-table .cell-input:disabled { background: var(--line-2); opacity: .6; }
-.km-table tr.is-weekend td { background: #f8faf8; color: var(--muted); }
+/* Sábado e domingo em vermelho pastel, para a nutricionista ver logo onde é fim de semana. */
+.km-table tr.is-weekend td,
+.km-table.with-fuel tr.is-weekend td.fuel-col { background: #fdecec; }
+.km-table tr.is-weekend td:nth-child(-n+2) { color: #b3423c; font-weight: 600; }
+.km-table tr.is-weekend .cell-input { background: #fff7f7; border-color: #f3caca; }
 .km-table tr.has-km td:first-child { box-shadow: inset 3px 0 0 var(--brand-3); }
 .km-foot { display: flex; justify-content: flex-end; align-items: baseline; gap: 14px; padding: 14px 18px; border-top: 1px solid var(--line); }
 .km-foot span { color: var(--muted); font-weight: 600; }
