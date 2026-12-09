@@ -2352,9 +2352,34 @@ function orderAdjustment(order, nutriId) {
   return order.adjustments?.[nutriId] || null;
 }
 
-function orderNutriStatus(adjustment) {
+// Prazo do ajuste: data + horário de entrega definidos pela coordenação (horário da Bahia, UTC-3).
+// Sem horário, o pedido não tem prazo (pedidos antigos seguem como antes).
+function orderDeadline(order) {
+  if (!order?.deliveryDate || !order?.deliveryTime) return null;
+  const date = new Date(`${order.deliveryDate}T${order.deliveryTime}:00-03:00`);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function orderDeadlinePassed(order) {
+  const deadline = orderDeadline(order);
+  return Boolean(deadline && Date.now() > deadline.getTime());
+}
+
+function orderDeadlineText(order) {
+  return orderDeadline(order) ? `${fmtDate(order.deliveryDate)} às ${order.deliveryTime}` : "";
+}
+
+// Enviado dentro do prazo? (null quando o pedido não tem prazo ou ainda não foi enviado)
+function orderSentOnTime(order, adjustment) {
+  const deadline = orderDeadline(order);
+  if (!deadline || !adjustment?.sentAt) return null;
+  return new Date(adjustment.sentAt).getTime() <= deadline.getTime();
+}
+
+function orderNutriStatus(adjustment, order = null) {
   if (adjustment?.finalizedAt) return { key: "final", label: "Finalizado", tone: "ok", icon: "check" };
   if (adjustment?.sentAt) return { key: "sent", label: "Ajuste enviado", tone: "warn", icon: "send" };
+  if (order && !order.archived && orderDeadlinePassed(order)) return { key: "late", label: "Não enviou no prazo", tone: "danger", icon: "alert" };
   if (adjustment && Object.keys(adjustment.values || {}).length) return { key: "draft", label: "Em ajuste", tone: "neutral", icon: "edit" };
   return { key: "open", label: "Aguardando ajuste", tone: "neutral", icon: "clock" };
 }
@@ -2374,7 +2399,8 @@ function orderNutriGroups(order) {
   return [...byNutri.entries()].map(([nutriId, lines]) => ({
     nutriId, name: users.get(nutriId)?.name || "Sem nutricionista", lines,
     schools: new Set(lines.map(line => line.schoolId)).size,
-    adjustment: orderAdjustment(order, nutriId), status: orderNutriStatus(orderAdjustment(order, nutriId))
+    adjustment: orderAdjustment(order, nutriId), status: orderNutriStatus(orderAdjustment(order, nutriId), order),
+    onTime: orderSentOnTime(order, orderAdjustment(order, nutriId))
   })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 }
 
@@ -2463,6 +2489,7 @@ function renderPedidos() {
   const allGroups = orders.map(order => ({ order, groups: orderNutriGroups(order) }));
   const waiting = allGroups.reduce((sum, row) => sum + row.groups.filter(group => group.status.key === "sent").length, 0);
   const finals = allGroups.filter(row => row.groups.length && row.groups.every(group => group.status.key === "final")).length;
+  const late = allGroups.reduce((sum, row) => sum + row.groups.filter(group => group.status.key === "late").length, 0);
 
   shell(`
     ${pageHead({
@@ -2476,7 +2503,9 @@ function renderPedidos() {
       ${statCard({ label: "Pedidos", value: fmtNumber(orders.length), iconName: "cart", tone: "brand" })}
       ${statCard({ label: "Ajustes para finalizar", value: fmtNumber(waiting), iconName: "send", tone: waiting ? "warn" : "" })}
       ${statCard({ label: "Pedidos finalizados", value: `${finals}<small>/${orders.length}</small>`, iconName: "check" })}
-      ${statCard({ label: "Itens distribuídos", value: fmtNumber(orders.reduce((sum, order) => sum + order.lines.length, 0)), iconName: "package" })}
+      ${late
+        ? statCard({ label: "Não enviaram no prazo", value: fmtNumber(late), iconName: "alert", tone: "warn" })
+        : statCard({ label: "Itens distribuídos", value: fmtNumber(orders.reduce((sum, order) => sum + order.lines.length, 0)), iconName: "package" })}
     </section>
     ${ui.step === "upload" ? orderUploadCard() : ""}
     <section class="nutri-list">
@@ -2485,10 +2514,13 @@ function renderPedidos() {
         const done = groups.filter(group => group.status.key === "final").length;
         const sent = groups.filter(group => group.status.key === "sent").length;
         const pct = groups.length ? Math.round(done / groups.length * 100) : 0;
+        const lateHere = groups.filter(group => group.status.key === "late").length;
+        const deadlineText = orderDeadlineText(order);
         return `<article class="card nutri-card order-card ${open ? "is-open" : ""}">
           <button type="button" class="nutri-head" data-ped-order="${order.id}">
             <span class="school-ico lg">${icon("cart")}</span>
-            <span class="nutri-id"><strong>${esc(order.title)}</strong><small>${esc(formatMonthBR(order.month))}${order.deliveryDate ? ` · entrega ${fmtDate(order.deliveryDate)}` : ""} · ${order.lines.length} item(ns) · ${groups.length} nutricionista(s)</small></span>
+            <span class="nutri-id"><strong>${esc(order.title)}</strong><small>${esc(formatMonthBR(order.month))}${deadlineText ? ` · prazo do ajuste ${esc(deadlineText)}${orderDeadlinePassed(order) ? " (encerrado)" : ""}` : order.deliveryDate ? ` · entrega ${fmtDate(order.deliveryDate)}` : ""} · ${order.lines.length} item(ns) · ${groups.length} nutricionista(s)</small></span>
+            ${lateHere ? `<span class="chip danger">${icon("alert")} ${lateHere} fora do prazo</span>` : ""}
             ${sent ? `<span class="chip warn">${icon("send")} ${sent} para finalizar</span>` : ""}
             <span class="ring" style="--p:${pct}"><span>${pct}%</span></span>
             <span class="nutri-progress"><span class="bar"><i style="width:${pct}%"></i></span><small>${done} de ${groups.length} finalizado(s)</small></span>
@@ -2504,6 +2536,12 @@ function renderPedidos() {
               <button type="button" class="secondary sm" data-ped-export="${order.id}">${icon("download")} Baixar Excel do pedido</button>
               ${order.archived ? "" : `<button type="button" class="icon-btn danger" data-ped-delete="${order.id}" title="Excluir pedido">${icon("trash")}</button>`}
             </div>
+            ${order.archived ? "" : `<div class="order-deadline">
+              <span class="od-label">${icon("clock")} <b>Prazo do ajuste</b><small>Depois deste dia e horário, as nutricionistas não conseguem mais enviar.</small></span>
+              <label class="field"><span>Data de entrega</span><input type="date" data-ped-ddate="${order.id}" value="${esc(order.deliveryDate || "")}" /></label>
+              <label class="field"><span>Horário de entrega</span><input type="time" data-ped-dtime="${order.id}" value="${esc(order.deliveryTime || "")}" /></label>
+              <button type="button" class="secondary sm" data-ped-deadline="${order.id}">${icon("save")} Salvar prazo</button>
+            </div>`}
             ${order.unmatched?.length ? `<div class="lock-banner warn">${icon("alert")}<span><b>${order.unmatched.reduce((sum, row) => sum + row.rows, 0)} linha(s)</b> com escola não reconhecida ficaram de fora: ${order.unmatched.slice(0, 5).map(row => esc(row.label)).join(", ")}${order.unmatched.length > 5 ? "…" : ""}</span></div>` : ""}
             <div class="school-rows">
               ${groups.map(group => {
@@ -2517,7 +2555,7 @@ function renderPedidos() {
                       <span class="school-name"><strong>${esc(group.name)}</strong><small>${group.schools} escola(s) · ${group.lines.length} item(ns)${adjusted ? ` · ${adjusted} ajuste(s)` : ""}</small></span>
                     </button>
                     <span class="chip ${group.status.tone}">${icon(group.status.icon)} ${group.status.label}</span>
-                    <span class="meta">${group.adjustment?.finalizedAt ? `Finalizado em <b>${fmtDateTime(group.adjustment.finalizedAt)}</b>` : group.adjustment?.sentAt ? `Enviado em <b>${fmtDateTime(group.adjustment.sentAt)}</b>` : "Ainda não enviado"}</span>
+                    <span class="meta">${group.adjustment?.finalizedAt ? `Finalizado em <b>${fmtDateTime(group.adjustment.finalizedAt)}</b>` : group.adjustment?.sentAt ? `Enviado em <b>${fmtDateTime(group.adjustment.sentAt)}</b>` : group.status.key === "late" ? `Prazo encerrado em <b>${esc(deadlineText)}</b>` : "Ainda não enviado"}${group.onTime === true ? ` · <span class="ontime ok">no prazo</span>` : group.onTime === false ? ` · <span class="ontime late">fora do prazo</span>` : ""}</span>
                     ${group.status.key === "sent" && !order.archived ? `<span class="row-btns"><button type="button" class="link-btn" data-ped-return="${key}">Devolver</button><button type="button" class="primary sm" data-ped-finalize="${key}">${icon("check")} Finalizar</button></span>` : ""}
                     <button type="button" class="chev-btn" data-ped-nutri="${key}" aria-label="Abrir">${icon("chevronDown")}</button>
                   </div>
@@ -2556,6 +2594,13 @@ function renderPedidos() {
   document.querySelectorAll("[data-ped-export]").forEach(button => button.addEventListener("click", async () => {
     try { downloadBase64File(await mapi("orders/export", { id: button.dataset.pedExport })); } catch (error) { toast(error.message, "error"); }
   }));
+  document.querySelectorAll("[data-ped-deadline]").forEach(button => button.addEventListener("click", () => {
+    const id = button.dataset.pedDeadline;
+    const deliveryDate = document.querySelector(`[data-ped-ddate="${id}"]`).value;
+    const deliveryTime = document.querySelector(`[data-ped-dtime="${id}"]`).value;
+    if (deliveryTime && !deliveryDate) return toast("Informe a data de entrega junto com o horário.", "error");
+    mutate("orders/deadline", { id, deliveryDate, deliveryTime }, deliveryTime ? `Prazo do ajuste: ${fmtDate(deliveryDate)} às ${deliveryTime}.` : "Data de entrega salva (sem horário, o pedido fica sem prazo).").catch(() => {});
+  }));
   document.querySelectorAll("[data-ped-delete]").forEach(button => button.addEventListener("click", async () => {
     if (!(await askConfirm({ title: "Excluir pedido?", text: "Os ajustes das nutricionistas também serão apagados.", yesLabel: "Excluir", danger: true }))) return;
     mutate("orders/delete", { id: button.dataset.pedDelete }, "Pedido excluído.").catch(() => {});
@@ -2589,6 +2634,7 @@ function orderUploadCard() {
         <label class="field wide2"><span>Nome do pedido</span><input id="ped-title" value="${esc(up.title)}" required /></label>
         <label class="field"><span>Competência</span><input type="month" id="ped-month" value="${esc(up.month)}" /></label>
         <label class="field"><span>Data de entrega (opcional)</span><input type="date" id="ped-delivery" value="${esc(up.deliveryDate || "")}" /></label>
+        <label class="field"><span>Horário de entrega (opcional)</span><input type="time" id="ped-delivery-time" value="${esc(up.deliveryTime || "")}" /></label>
       </div>
       <div class="lock-banner ok">${icon("check")}<span><b>Modelo reconhecido:</b> ${esc(layout.label)} · aba(s) ${layout.sheets.map(esc).join(" e ")}. Escolas em colunas, insumos em linhas.</span></div>
       <section class="stat-row compact">
@@ -2615,6 +2661,7 @@ function orderUploadCard() {
       <label class="field wide2"><span>Nome do pedido</span><input id="ped-title" value="${esc(up.title)}" required /></label>
       <label class="field"><span>Competência</span><input type="month" id="ped-month" value="${esc(up.month)}" /></label>
       <label class="field"><span>Data de entrega (opcional)</span><input type="date" id="ped-delivery" value="${esc(up.deliveryDate || "")}" /></label>
+        <label class="field"><span>Horário de entrega (opcional)</span><input type="time" id="ped-delivery-time" value="${esc(up.deliveryTime || "")}" /></label>
       ${up.preview.sheets.length > 1 ? `<label class="field wide2"><span>Aba da planilha</span><select id="ped-sheet">${up.preview.sheets.map(item => `<option value="${esc(item.name)}" ${item.name === sheet.name ? "selected" : ""}>${esc(item.name)} (${item.rowCount} linhas)</option>`).join("")}</select></label>` : ""}
       <label class="field wide2"><span>Formato</span><select id="ped-mode">
         <option value="linhas" ${up.mode === "linhas" ? "selected" : ""}>Uma linha por escola e item</option>
@@ -2663,7 +2710,7 @@ function bindOrderUpload() {
       const data = await readFileAsBase64(file);
       const preview = await mapi("orders/preview", { data });
       const sheet = preview.sheets[0] || { name: "", mode: "", mapping: {} };
-      ui.upload = { name: file.name, data, preview, sheet: sheet.name, mode: sheet.mode, mapping: { ...sheet.mapping }, title: file.name.replace(/\.[^.]+$/, "").replace(/\s+/g, " ").trim(), month: guessOrderMonth(file.name), deliveryDate: "" };
+      ui.upload = { name: file.name, data, preview, sheet: sheet.name, mode: sheet.mode, mapping: { ...sheet.mapping }, title: file.name.replace(/\.[^.]+$/, "").replace(/\s+/g, " ").trim(), month: guessOrderMonth(file.name), deliveryDate: "", deliveryTime: "" };
     } catch (error) {
       toast(error.message, "error");
     }
@@ -2672,7 +2719,7 @@ function bindOrderUpload() {
   });
   const up = ui.upload;
   if (!up) return;
-  const keep = () => { up.title = $("#ped-title").value; up.month = $("#ped-month").value; up.deliveryDate = $("#ped-delivery").value; };
+  const keep = () => { up.title = $("#ped-title").value; up.month = $("#ped-month").value; up.deliveryDate = $("#ped-delivery").value; up.deliveryTime = $("#ped-delivery-time").value; };
   $("#ped-sheet")?.addEventListener("change", event => {
     keep();
     const sheet = up.preview.sheets.find(item => item.name === event.target.value);
@@ -2684,11 +2731,12 @@ function bindOrderUpload() {
   $("#ped-create").addEventListener("click", async () => {
     keep();
     if (!up.title.trim()) return toast("Dê um nome ao pedido.", "error");
+    if (up.deliveryTime && !up.deliveryDate) return toast("Informe a data de entrega junto com o horário.", "error");
     const button = $("#ped-create");
     button.disabled = true;
     button.classList.add("loading");
     try {
-      const result = await mapi("orders/create", { data: up.data, fileName: up.name, title: up.title, month: up.month, deliveryDate: up.deliveryDate, sheet: up.sheet, mode: up.mode, mapping: up.mapping });
+      const result = await mapi("orders/create", { data: up.data, fileName: up.name, title: up.title, month: up.month, deliveryDate: up.deliveryDate, deliveryTime: up.deliveryTime, sheet: up.sheet, mode: up.mode, mapping: up.mapping });
       await loadModules();
       ui.step = "list";
       ui.upload = null;
@@ -2709,16 +2757,19 @@ function renderAjustePedido() {
   const orders = mod().data.orders || [];
   const schools = schoolMap();
   if (!orders.some(order => order.id === ui.order)) {
-    ui.order = (orders.find(order => !order.archived && !orderAdjustment(order, state.user.id)?.sentAt) || orders[0])?.id || "";
+    ui.order = (orders.find(order => !order.archived && !orderAdjustment(order, state.user.id)?.sentAt && !orderDeadlinePassed(order)) || orders[0])?.id || "";
   }
   const order = orders.find(item => item.id === ui.order);
   const adjustment = order ? orderAdjustment(order, state.user.id) : null;
-  const status = orderNutriStatus(adjustment);
-  const locked = Boolean(adjustment?.sentAt) || Boolean(order?.archived);
+  const status = orderNutriStatus(adjustment, order);
+  // Passou do prazo (data + horário de entrega) sem enviar: não dá mais para ajustar.
+  const expired = Boolean(order && !order.archived && !adjustment?.sentAt && orderDeadlinePassed(order));
+  const locked = Boolean(adjustment?.sentAt) || Boolean(order?.archived) || expired;
+  const deadlineText = orderDeadlineText(order);
   const draft = ui.dirty[ui.order] ||= {};
   const query = normalizeText(ui.search);
   const lines = order ? order.lines.filter(line => !query || normalizeText(`${line.item} ${schools.get(line.schoolId)?.shortName}`).includes(query)) : [];
-  const pendingCount = orders.filter(item => !item.archived && !orderAdjustment(item, state.user.id)?.sentAt).length;
+  const pendingCount = orders.filter(item => !item.archived && !orderAdjustment(item, state.user.id)?.sentAt && !orderDeadlinePassed(item)).length;
   const currentValue = line => (line.id in draft ? draft[line.id] : adjustment?.values?.[line.id]);
   const adjustedCount = order ? order.lines.filter(line => { const value = currentValue(line); return value !== undefined && value !== "" && value !== null; }).length : 0;
 
@@ -2734,8 +2785,8 @@ function renderAjustePedido() {
     ${orders.length ? `<section class="filter-bar">
       <label class="inline-field grow">Pedido
         <select id="aped-order">${orders.map(item => {
-          const st = orderNutriStatus(orderAdjustment(item, state.user.id));
-          return `<option value="${item.id}" ${item.id === ui.order ? "selected" : ""}>${item.archived ? "🕘 " : st.key === "final" ? "✓ " : st.key === "sent" ? "➜ " : "• "}${esc(item.title)} — ${esc(formatMonthBR(item.month))}${item.archived ? " (anterior)" : ""}</option>`;
+          const st = orderNutriStatus(orderAdjustment(item, state.user.id), item);
+          return `<option value="${item.id}" ${item.id === ui.order ? "selected" : ""}>${item.archived ? "🕘 " : st.key === "final" ? "✓ " : st.key === "sent" ? "➜ " : st.key === "late" ? "⛔ " : "• "}${esc(item.title)} — ${esc(formatMonthBR(item.month))}${item.archived ? " (anterior)" : ""}</option>`;
         }).join("")}</select>
       </label>
       <label class="search-field">${icon("search")}<input id="aped-search" placeholder="Buscar item ou escola..." value="${esc(ui.search)}" /></label>
@@ -2743,7 +2794,7 @@ function renderAjustePedido() {
     <section class="card inv-list">
       <header class="inv-school-head">
         <span class="school-ico">${icon("cart")}</span>
-        <div><strong>${esc(order.title)}</strong><small>${esc(formatMonthBR(order.month))}${order.deliveryDate ? ` · entrega ${fmtDate(order.deliveryDate)}` : ""} · ${new Set(order.lines.map(line => line.schoolId)).size} escola(s)</small></div>
+        <div><strong>${esc(order.title)}</strong><small>${esc(formatMonthBR(order.month))}${deadlineText ? ` · enviar até ${esc(deadlineText)}` : order.deliveryDate ? ` · entrega ${fmtDate(order.deliveryDate)}` : ""} · ${new Set(order.lines.map(line => line.schoolId)).size} escola(s)</small></div>
         <span class="chip ${status.tone}">${icon(status.icon)} ${status.label}</span>
         ${locked ? "" : `<div class="inv-actions">
           <button class="secondary" id="aped-save" ${Object.keys(draft).length ? "" : "disabled"}>${icon("save")} Salvar rascunho</button>
@@ -2752,7 +2803,9 @@ function renderAjustePedido() {
       </header>
       ${order.archived ? `<div class="lock-banner">${icon("clock")}<span>Pedido anterior, aberto só para consulta.</span></div>` : ""}
       ${adjustment?.finalizedAt ? `<div class="lock-banner ok">${icon("check")}<span>Pedido <b>finalizado</b> pela coordenação em ${fmtDateTime(adjustment.finalizedAt)}.</span></div>`
-        : locked ? `<div class="lock-banner warn">${icon("lock")}<span>Ajuste enviado em <b>${fmtDateTime(adjustment.sentAt)}</b>. Aguardando a coordenação finalizar — não é possível alterar.</span></div>` : ""}
+        : expired ? `<div class="lock-banner danger">${icon("lock")}<span>O prazo para enviar este ajuste terminou em <b>${esc(deadlineText)}</b>. Não é mais possível enviar — fale com a coordenação se precisar.</span></div>`
+        : locked ? `<div class="lock-banner warn">${icon("lock")}<span>Ajuste enviado em <b>${fmtDateTime(adjustment.sentAt)}</b>${orderSentOnTime(order, adjustment) === true ? " (no prazo)" : ""}. Aguardando a coordenação finalizar — não é possível alterar.</span></div>`
+        : deadlineText ? `<div class="lock-banner">${icon("clock")}<span>Envie o ajuste até <b>${esc(deadlineText)}</b>. Depois disso, o envio fica bloqueado.</span></div>` : ""}
       ${lines.length ? orderLinesTable(lines, adjustment, schools, { editable: !locked, draft, collapsed: ui.collapsed ||= new Set(), scope: order.id }) : emptyState("Nenhum item encontrado")}
     </section>` : `<div class="panel">${emptyState("Nenhum pedido para ajustar", "Quando a coordenação enviar um pedido com as suas escolas, ele aparece aqui.", "cart")}</div>`}
   `);
@@ -3747,8 +3800,8 @@ function computePendencias() {
       for (const [nutriId, adjustment] of Object.entries(order.adjustments || {})) {
         if (adjustment?.sentAt && !adjustment.finalizedAt) push(groups.ped, { title: order.title, text: `${userMap().get(nutriId)?.name || "Nutricionista"} enviou o ajuste — falta finalizar.`, tone: "warn", meta: fmtDate(adjustment.sentAt.slice(0, 10)) });
       }
-    } else if (!order.adjustments?.[state.user.id]?.sentAt) {
-      push(groups.ped, { title: order.title, text: `Confira as quantidades de ${formatMonthBR(order.month)} e envie o ajuste (${order.lines.length} itens).`, tone: "warn", meta: order.deliveryDate ? `Entrega ${fmtDate(order.deliveryDate)}` : "" });
+    } else if (!order.adjustments?.[state.user.id]?.sentAt && !orderDeadlinePassed(order)) {
+      push(groups.ped, { title: order.title, text: `Confira as quantidades de ${formatMonthBR(order.month)} e envie o ajuste (${order.lines.length} itens).`, tone: "warn", meta: orderDeadlineText(order) ? `Enviar até ${orderDeadlineText(order)}` : order.deliveryDate ? `Entrega ${fmtDate(order.deliveryDate)}` : "" });
     }
   }
 

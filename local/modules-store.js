@@ -130,7 +130,7 @@ function toRows(doc) {
   }
   for (const order of doc.orders || []) {
     rows.orders.push({
-      id: order.id, title: order.title, month: order.month, delivery_date: nul(order.deliveryDate), file_name: str(order.fileName), sheet: str(order.sheet),
+      id: order.id, title: order.title, month: order.month, delivery_date: nul(order.deliveryDate), delivery_time: nul(order.deliveryTime), file_name: str(order.fileName), sheet: str(order.sheet),
       unmatched: order.unmatched || [], skipped: Number(order.skipped) || 0, created_at: order.createdAt, created_by: nul(order.createdBy)
     });
     for (const line of order.lines || []) {
@@ -256,7 +256,7 @@ function fromRows(rows) {
   const byOrder = new Map();
   for (const row of rows.orders || []) {
     const order = {
-      id: row.id, title: row.title, month: row.month, deliveryDate: row.delivery_date || "", fileName: row.file_name || "", sheet: row.sheet || "",
+      id: row.id, title: row.title, month: row.month, deliveryDate: row.delivery_date ? String(row.delivery_date).slice(0, 10) : "", deliveryTime: row.delivery_time ? String(row.delivery_time).slice(0, 5) : "", fileName: row.file_name || "", sheet: row.sheet || "",
       createdAt: row.created_at, createdBy: row.created_by || "", lines: [], unmatched: row.unmatched || [], skipped: row.skipped || 0, adjustments: {}, history: []
     };
     byOrder.set(row.id, order);

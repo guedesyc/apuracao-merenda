@@ -132,6 +132,23 @@ function migrateV5(db) {
 }
 
 // Uma linha do histórico: o que estava (from) e o que ficou (to). null = "sem ajuste" (vale o previsto).
+// Data (AAAA-MM-DD) e horário (HH:MM) de entrega do pedido; horário só vale junto com a data.
+function orderDeliveryFields(body) {
+  const deliveryDate = String(body.deliveryDate || "").trim();
+  const deliveryTime = String(body.deliveryTime || "").trim();
+  if (deliveryDate && !/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)) fail(400, "Data de entrega inválida.");
+  if (deliveryTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(deliveryTime)) fail(400, "Horário de entrega inválido.");
+  if (deliveryTime && !deliveryDate) fail(400, "Informe a data de entrega junto com o horário.");
+  return { deliveryDate, deliveryTime };
+}
+
+// Prazo máximo do ajuste das nutricionistas: data + horário de entrega, no horário da Bahia (UTC-3).
+function orderDeadlineAt(order) {
+  if (!order?.deliveryDate || !order?.deliveryTime) return null;
+  const date = new Date(`${order.deliveryDate}T${order.deliveryTime}:00-03:00`);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 function orderChange(line, from, to) {
   if (!line) return null;
   return { lineId: line.id, schoolId: line.schoolId, item: line.item, unit: line.unit || "", qty: line.qty, from: from ?? null, to: to ?? null };
@@ -1474,13 +1491,23 @@ const handlers = {
     let seq = 0;
     const lines = parsed.lines.map(line => ({ id: `l${++seq}`, ...line, nutritionistId: dir.schoolsById.get(line.schoolId)?.nutritionistIds?.[0] || "" }));
     const record = {
-      id: uid("ped"), title, month, deliveryDate: String(body.deliveryDate || ""), fileName: String(body.fileName || "").slice(0, 160),
+      id: uid("ped"), title, month, ...orderDeliveryFields(body), fileName: String(body.fileName || "").slice(0, 160),
       sheet: parsed.sheet, createdAt: new Date().toISOString(), createdBy: actor.name,
       lines, unmatched: parsed.unmatched, skipped: parsed.skipped, adjustments: {}
     };
     db.orders.unshift(record);
     save();
     return { ok: true, id: record.id, lines: lines.length, unmatched: parsed.unmatched.length, withoutNutri: lines.filter(line => !line.nutritionistId).length };
+  },
+  // Coordenação muda a data/horário de entrega depois de criado (o horário define o prazo do ajuste).
+  "POST orders/deadline": (actor, body) => {
+    requireAdmin(actor);
+    const db = load();
+    const order = db.orders.find(item => item.id === body.id);
+    if (!order) fail(404, "Pedido não encontrado.");
+    Object.assign(order, orderDeliveryFields(body));
+    save();
+    return { ok: true };
   },
   "POST orders/delete": (actor, body) => {
     requireAdmin(actor);
@@ -1499,6 +1526,10 @@ const handlers = {
     if (!mine.size) fail(403, "Este pedido não tem escolas suas.");
     const current = order.adjustments[actor.id] ||= { values: {} };
     if (current.sentAt) fail(409, "O ajuste deste pedido já foi enviado e não pode mais ser alterado.");
+    const deadline = orderDeadlineAt(order);
+    if (deadline && Date.now() > deadline.getTime()) {
+      fail(409, `O prazo para enviar este ajuste terminou em ${order.deliveryDate.split("-").reverse().join("/")} às ${order.deliveryTime}.`);
+    }
     const before = { ...current.values };
     for (const [lineId, raw] of Object.entries(body.values || {})) {
       if (!mine.has(lineId)) continue;

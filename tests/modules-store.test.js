@@ -64,6 +64,19 @@ test("documento dos módulos -> tabelas -> documento mantém os dados", () => {
   assert.equal(back.notifications[0].responses["user-a"].answers.q1, "sim");
 });
 
+test("pedido guarda data e horário de entrega (prazo do ajuste)", () => {
+  const doc = sampleDoc();
+  Object.assign(doc.orders[0], { deliveryDate: "2026-12-15", deliveryTime: "14:30" });
+  const rows = store.toRows(doc);
+  assert.equal(rows.orders[0].delivery_date, "2026-12-15");
+  assert.equal(rows.orders[0].delivery_time, "14:30");
+  // O Postgres devolve "time"/"date" com mais detalhes; a tela usa só AAAA-MM-DD e HH:MM.
+  rows.orders[0].delivery_time = "14:30:00";
+  const back = store.fromRows(viaDatabase(rows));
+  assert.equal(back.orders[0].deliveryDate, "2026-12-15");
+  assert.equal(back.orders[0].deliveryTime, "14:30");
+});
+
 test("links assinados não são gravados no banco", () => {
   const rows = store.toRows(sampleDoc());
   assert.equal(rows.supervision_reports[0].report_file.url, undefined);
