@@ -3663,11 +3663,6 @@ function generoStatus(sub) {
   return { key: "sent", label: "Aguardando conferência", tone: "warn", icon: "send" };
 }
 
-function generoMonthOptions(selected) {
-  const months = new Set([currentMonth(), selected, ...Object.keys(mod().data.generoSubmissions || {})]);
-  return [...months].sort().reverse().map(month => `<option value="${month}" ${month === selected ? "selected" : ""}>${esc(formatMonthBR(month))}</option>`).join("");
-}
-
 function renderGeneros() {
   const ui = mod().ui.gen ||= { month: currentMonth(), files: [], uploading: false };
   ui.files ||= [];
@@ -3682,7 +3677,7 @@ function renderGeneros() {
     shell(`
       ${pageHead({ eyebrow: "Rotina", title: "Gêneros", subtitle: "Anexe o arquivo de gêneros do mês e envie para a coordenação conferir." })}
       <section class="filter-bar">
-        <label class="inline-field grow">Mês <select id="gen-month">${generoMonthOptions(ui.month)}</select></label>
+        <label class="inline-field">Mês <input id="gen-month" type="month" value="${esc(ui.month)}" /></label>
         <span class="chip ${status.tone}">${icon(status.icon)} ${status.label}</span>
       </section>
       ${sub ? `<section class="card form-card">
@@ -3704,7 +3699,7 @@ function renderGeneros() {
         </div>
       </section>` : ""}
     `);
-    $("#gen-month").addEventListener("change", event => { ui.month = event.target.value; ui.files = []; renderGeneros(); });
+    $("#gen-month").addEventListener("change", event => { if (!event.target.value) return; ui.month = event.target.value; ui.files = []; renderGeneros(); });
     $("#gen-file")?.addEventListener("change", async event => {
       const files = [...event.target.files];
       if (!files.length) return;
@@ -3737,7 +3732,7 @@ function renderGeneros() {
   shell(`
     ${pageHead({ eyebrow: "Conferência", title: "Gêneros", subtitle: "Arquivos de gêneros enviados pelas nutricionistas. Confira cada envio e confirme, ou devolva para correção." })}
     <section class="filter-bar">
-      <label class="inline-field grow">Mês <select id="gen-month">${generoMonthOptions(ui.month)}</select></label>
+      <label class="inline-field">Mês <input id="gen-month" type="month" value="${esc(ui.month)}" /></label>
     </section>
     <section class="stat-row">
       ${statCard({ label: "Enviados", value: `${rows.length - count("none")}<small>/${rows.length}</small>`, iconName: "send", tone: "brand" })}
@@ -3761,7 +3756,7 @@ function renderGeneros() {
       </div>
     </section>
   `);
-  $("#gen-month").addEventListener("change", event => { ui.month = event.target.value; renderGeneros(); });
+  $("#gen-month").addEventListener("change", event => { if (!event.target.value) return; ui.month = event.target.value; renderGeneros(); });
   document.querySelectorAll("[data-gen-review]").forEach(button => button.addEventListener("click", () => {
     const action = button.dataset.action;
     let note = "";
