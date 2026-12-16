@@ -1255,3 +1255,14 @@ th.sortable.is-sorted .sort-arrow { opacity: 1; }
   .gas-dates label { flex: 1 1 140px; }
   .filter-bar .gas-dates input[type=date] { flex: 1; width: auto; }
 }
+
+/* Mobile: filtros da barra (ex.: seletor de Pedido) ocupam a linha inteira e não somem */
+@media (max-width: 760px) {
+  .filter-bar > .inline-field, .filter-bar > .search-field, .filter-bar > select { flex: 1 1 100%; min-width: 0; }
+  .filter-bar .gas-dates label { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; }
+  .filter-bar .gas-dates input[type=date] { min-width: 0; width: 100%; }
+  .filter-bar > .inline-field select, .filter-bar > .inline-field input:not([type=checkbox]):not([type=radio]) { flex: 1 1 auto; min-width: 0; width: 100%; max-width: none; }
+  .filter-bar > select { width: 100%; }
+  /* tabelas que não viram cards (ex.: usuários em Configurações, aprovação em Eventos) rolam de lado em vez de vazar da tela */
+  .table-wrap:not(:has(.responsive-table)) { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+}
