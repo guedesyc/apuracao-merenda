@@ -467,6 +467,7 @@ function navConfig(isAdmin) {
         { view: "km", label: "Controle de KM", icon: "car", badge: badgeOf("km"), tone: "warn" },
         { view: "capacitacao", label: "Capacitação", icon: "graduation", badge: badgeOf("cap"), tone: "warn" },
         { view: "gas", label: "Registro de Gás", icon: "flame" },
+        { view: "supervisao", label: "Relatório de Supervisão", icon: "fileCheck" },
         { view: "generos", label: "Gêneros", icon: "fileCheck", badge: badgeOf("gen"), tone: "warn" }
       ] },
       { id: "comunicacao", label: "Comunicação", items: [{ view: "pendencias", label: "Pendências", icon: "listTodo", badge: pend.total, tone: "warn" }] }
@@ -592,16 +593,31 @@ function reportsFor(schoolId, nutriId, month) {
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
 
+// ADM vê o Relatório de Supervisão como a coordenação (lista de nutricionistas e escolas vem do módulo).
+function supIsCoord() {
+  return state.user.role === "admin" || state.user.role === "adm";
+}
+function supNutriList() {
+  if (state.user.role !== "adm") return nutriList();
+  return [...(mod().data.people || [])].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+}
+function supSchoolsOf(nutriId) {
+  if (state.user.role !== "adm") return schoolsOfNutri(nutriId);
+  return (mod().data.schoolsAll || []).filter(school => (school.nutritionistIds || []).includes(nutriId))
+    .map(school => ({ ...school, name: school.name || school.shortName }))
+    .sort((a, b) => a.shortName.localeCompare(b.shortName, "pt-BR"));
+}
+
 function supDraftKey(nutriId, schoolId) {
   return `sup:${nutriId}:${schoolId}`;
 }
 
 function renderSupervisao() {
   const ui = mod().ui.sup;
-  const isAdmin = state.user.role === "admin";
+  const isAdmin = supIsCoord();
   const month = ui.month || currentMonth();
   const query = normalizeText(ui.search);
-  const nutris = nutriList().filter(nutri => ui.nutri === "todas" || nutri.id === ui.nutri);
+  const nutris = supNutriList().filter(nutri => ui.nutri === "todas" || nutri.id === ui.nutri);
   if (!isAdmin) ui.open.add(state.user.id);
 
   let totalSchools = 0;
@@ -611,7 +627,7 @@ function renderSupervisao() {
   monthReports.forEach(report => { photos += report.photos?.length || 0; });
 
   const groups = nutris.map(nutri => {
-    const schools = schoolsOfNutri(nutri.id)
+    const schools = supSchoolsOf(nutri.id)
       .filter(school => ui.route === "todas" || school.route === ui.route)
       .filter(school => !query || normalizeText(`${school.shortName} ${school.name}`).includes(query));
     const rows = schools.map(school => ({ school, reports: reportsFor(school.id, nutri.id, month) }))
@@ -637,8 +653,8 @@ function renderSupervisao() {
     </section>
     <section class="filter-bar">
       <label class="search-field">${icon("search")}<input id="sup-search" placeholder="Buscar escola..." value="${esc(ui.search)}" /></label>
-      <select id="sup-route"><option value="todas">Todas as GREs</option>${routeOptionsHtml(ui.route)}</select>
-      ${isAdmin ? `<select id="sup-nutri"><option value="todas">Todas as nutricionistas</option>${nutriList().map(n => `<option value="${n.id}" ${ui.nutri === n.id ? "selected" : ""}>${esc(n.name)}</option>`).join("")}</select>` : ""}
+      <select id="sup-route"><option value="todas">Todas as GREs</option>${state.user.role === "adm" ? [...new Set((mod().data.schoolsAll || []).map(school => school.route).filter(Boolean))].sort().map(route => `<option value="${esc(route)}" ${ui.route === route ? "selected" : ""}>${esc(routeLabel(route))}</option>`).join("") : routeOptionsHtml(ui.route)}</select>
+      ${isAdmin ? `<select id="sup-nutri"><option value="todas">Todas as nutricionistas</option>${supNutriList().map(n => `<option value="${n.id}" ${ui.nutri === n.id ? "selected" : ""}>${esc(n.name)}</option>`).join("")}</select>` : ""}
       <select id="sup-status">
         <option value="todas" ${ui.status === "todas" ? "selected" : ""}>Todas as situações</option>
         <option value="feito" ${ui.status === "feito" ? "selected" : ""}>Com relatório</option>
