@@ -274,7 +274,7 @@ function stateFor(actor) {
   const own = isAdmin ? null : schoolIdsOf(actor.id);
   const { cardsById } = directory();
   return {
-    supervisionReports: isAdmin ? db.supervisionReports : db.supervisionReports.filter(item => item.nutritionistId === actor.id),
+    supervisionReports: isAdmin || actor.role === "adm" ? db.supervisionReports : db.supervisionReports.filter(item => item.nutritionistId === actor.id),
     enrollments: db.enrollments,
     events: (isAdmin ? db.events : db.events.filter(item => item.nutritionistId ? item.nutritionistId === actor.id : own.has(item.schoolId)))
       .map(item => ({ ...item, billing: eventAllocations(db, item, cardsById) })),
@@ -293,7 +293,7 @@ function stateFor(actor) {
     gasRecords: canSeeGas(actor) ? db.gasRecords : [],
     gasPrices: canSeeGas(actor) ? db.gasPrices : null,
     // ADM e coordenação veem todas as escolas no Registro de Gás (as demais telas seguem o vínculo).
-    schoolsAll: canSeeGas(actor) ? directory().schools.map(school => ({ id: school.id, shortName: school.shortName, route: school.route })) : [],
+    schoolsAll: canSeeGas(actor) ? directory().schools.map(school => ({ id: school.id, shortName: school.shortName, name: school.name, route: school.route, nutritionistIds: school.nutritionistIds })) : [],
     generoSubmissions: actor.role === "nutritionist" ? pickNutri(db.generoSubmissions, actor.id) : canSeeGas(actor) ? db.generoSubmissions : {},
     people: isKmOwner(actor) ? [] : directory().nutris.map(nutri => ({ id: nutri.id, name: nutri.name, username: nutri.username })),
     kmPeople: isKmOwner(actor) ? [] : directory().kmPeople.map(person => ({ id: person.id, name: person.name, username: person.username })),
@@ -1105,12 +1105,13 @@ const handlers = {
   // ---------- Relatório de Supervisão ----------
   "POST supervision/save": (actor, body) => {
     const db = load();
-    const nutritionistId = actor.role === "admin" ? String(body.nutritionistId || "") : actor.id;
+    const supCoord = actor.role === "admin" || actor.role === "adm";
+    const nutritionistId = supCoord ? String(body.nutritionistId || "") : actor.id;
     const schoolId = String(body.schoolId || "");
     if (!schoolIdsOf(nutritionistId).has(schoolId)) fail(400, "Escola não vinculada a esta nutricionista.");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(body.date || ""))) fail(400, "Informe a data do relatório.");
     const existing = body.id ? db.supervisionReports.find(item => item.id === body.id) : null;
-    if (existing && actor.role !== "admin" && existing.nutritionistId !== actor.id) fail(403, "Sem permissão.");
+    if (existing && !supCoord && existing.nutritionistId !== actor.id) fail(403, "Sem permissão.");
     const record = {
       ...(existing || { id: uid("sup"), createdAt: new Date().toISOString() }),
       schoolId,
@@ -1130,7 +1131,7 @@ const handlers = {
     const db = load();
     const item = db.supervisionReports.find(report => report.id === body.id);
     if (!item) fail(404, "Relatório não encontrado.");
-    if (actor.role !== "admin" && item.nutritionistId !== actor.id) fail(403, "Sem permissão.");
+    if (actor.role !== "admin" && actor.role !== "adm" && item.nutritionistId !== actor.id) fail(403, "Sem permissão.");
     db.supervisionReports = db.supervisionReports.filter(report => report.id !== body.id);
     save();
     return { ok: true };
