@@ -45,6 +45,7 @@ const state = {
   sessionToken: localStorage.getItem(authStorageKey()) || "",
   message: "",
   isSaving: false,
+  editing: false,
   adminPeriodDirty: false,
   adminRefreshTimer: null
 };
@@ -274,12 +275,71 @@ function assignedSchools(userId = state.user?.id) {
   return state.db.schools.filter(school => school.active && school.nutritionistIds.includes(userId));
 }
 
+// Gerente: usa as telas da coordenação, com faixa própria no topo. Sempre entra em modo de visualização.
+function adoptUser(user) {
+  if (!user || user.role !== "gerente") return user;
+  return { ...user, role: "admin", gerente: true };
+}
+
+// Envios que só leem ou geram arquivo (o servidor tem a mesma lista): não pedem a edição habilitada.
+const READ_ONLY_POSTS = new Set([
+  "/api/login", "/api/export", "/api/export-maximo", "/api/export-sem-atendimento",
+  "/api/m/km/export", "/api/m/exports/faturamento", "/api/m/exports/inventario", "/api/m/exports/km", "/api/m/exports/eventos",
+  "/api/m/orders/template", "/api/m/orders/preview", "/api/m/orders/older", "/api/m/orders/export"
+]);
+
+async function ensureEditing(path, options) {
+  if (!state.user?.gerente || state.editing || (options.method || "GET") === "GET" || READ_ONLY_POSTS.has(path)) return;
+  const accepted = await askConfirm({
+    title: "Habilitar edição?",
+    text: "Você está só visualizando. Para gravar esta alteração, habilite a edição.",
+    yesLabel: "Habilitar e gravar",
+    noLabel: "Não gravar"
+  });
+  if (!accepted) throw new Error("Nada foi gravado: você está em modo de visualização");
+  setEditing(true);
+}
+
+function gerenteBarContent() {
+  const units = state.db?.unidades || [];
+  return `
+    <label for="unit-select">Merenda Escolar
+      <select id="unit-select">${units.map(unit => `<option value="${unit.id}" ${unit.id === state.db?.unidade ? "selected" : ""}>${unit.name}</option>`).join("")}</select>
+    </label>
+    <span class="gerente-mode" role="status">${icon(state.editing ? "alert" : "eye")}<strong>${state.editing ? "Edição habilitada" : "Somente visualização"}</strong></span>
+    <button class="secondary" id="toggle-editing" type="button">${state.editing ? "Voltar a visualizar" : "Habilitar edição"}</button>`;
+}
+
+function gerenteBar() {
+  if (!state.user?.gerente) return "";
+  return `<div class="gerente-bar ${state.editing ? "is-editing" : ""}" id="gerente-bar" role="region" aria-label="Gerente">${gerenteBarContent()}</div>`;
+}
+
+// Troca só a faixa, sem redesenhar a tela: o que já foi digitado continua lá.
+function setEditing(value) {
+  state.editing = value;
+  const bar = $("#gerente-bar");
+  if (!bar) return;
+  bar.classList.toggle("is-editing", value);
+  bar.innerHTML = gerenteBarContent();
+  bindGerenteBar();
+}
+
+function bindGerenteBar() {
+  $("#toggle-editing")?.addEventListener("click", () => {
+    setEditing(!state.editing);
+    $("#toggle-editing").focus();
+  });
+}
+
 async function api(path, options = {}) {
   if (isStaticMode()) {
     return staticApi(path, options);
   }
+  await ensureEditing(path, options);
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (state.sessionToken) headers.Authorization = `Bearer ${state.sessionToken}`;
+  if (state.user?.gerente && state.editing) headers["X-Modo-Edicao"] = "1";
   const response = await fetch(path, {
     headers,
     ...options,
@@ -503,7 +563,8 @@ function renderLogin(error = "") {
       });
       state.sessionToken = result.token || "";
       if (state.sessionToken) localStorage.setItem(authStorageKey(), state.sessionToken);
-      state.user = result.user;
+      state.user = adoptUser(result.user);
+      state.editing = false;
       state.db = await api("/api/data");
       state.selectedMonth = state.db.settings.currentMonth;
       await loadModules();
@@ -547,7 +608,7 @@ function shell(content) {
           <span class="avatar">${initials}</span>
           <div class="user-meta">
             <strong>${state.user.name}</strong>
-            <span>${isAdmin ? "Coordenação" : state.user.role === "adm" ? "ADM" : state.user.role === "manutencao" ? "Manutenção" : state.user.role === "qualidade" ? "Qualidade" : "Nutricionista"}</span>
+            <span>${state.user.gerente ? "Gerente" : isAdmin ? "Coordenação" : state.user.role === "adm" ? "ADM" : state.user.role === "manutencao" ? "Manutenção" : state.user.role === "qualidade" ? "Qualidade" : "Nutricionista"}</span>
           </div>
           <button id="logout" class="logout-btn" type="button" title="Sair" aria-label="Sair">${icon("logout")}</button>
         </div>
@@ -558,6 +619,7 @@ function shell(content) {
           <button class="ghost-icon" id="open-nav" type="button" aria-label="Abrir menu">${icon("menu")}</button>
           <strong>Merenda Escolar</strong>
         </div>
+        ${gerenteBar()}
         <div class="view ${enter ? "view-enter" : ""}">
           ${content}
         </div>
@@ -591,6 +653,7 @@ function shell(content) {
       localStorage.setItem(key, group.classList.contains("is-closed") ? "0" : "1");
     });
   });
+  bindGerenteBar();
   $("#collapse-sidebar").addEventListener("click", () => {
     const shellEl = document.querySelector(".app-shell");
     shellEl.classList.toggle("is-collapsed");
@@ -1930,7 +1993,7 @@ function legacyInitialLoadDisabled() {
   if (state.sessionToken && !isStaticMode()) {
     return loadData()
       .then(async () => {
-        state.user = state.db.currentUser || state.db.users[0] || null;
+        state.user = adoptUser(state.db.currentUser || state.db.users[0] || null);
         if (typeof loadModules === "function") await loadModules();
         state.view = restoredView();
         render();

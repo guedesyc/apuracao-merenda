@@ -27,6 +27,7 @@ Pare o servidor antes de rodar um `local:reset`.
 
 - Coordenação: `admin` / `admin123`
 - ADM (confere KM e Capacitação): `adm` / `adm123` — novos usuários ADM em Configurações → Perfil ADM
+- Gerente (vê tudo como a coordenação, começa em modo de visualização): `gerente` / `gerente123`
 - Nutricionistas: usuário de cada uma (ex.: `dione.cibele`, `tassia.virginia`, `leticia.miranda`) / `nutri123`
 
 ## De onde vêm os dados
@@ -69,3 +70,14 @@ Regra de eventos no faturamento: entram apenas os eventos **aprovados e confirma
 | Capacitação | define em **Configurações** o tema, o prazo e os **anexos** do mês (a nutri vê e baixa); coordenação e ADM conferem os arquivos | envia uma vez por mês os documentos, até o prazo; se o ADM devolver, reenvia |
 | Calculadora Per Capita | desabilitada ("Em breve") | desabilitada |
 | Pendências | notificações, eventos sem atendimento, matriculados, inventário e supervisões | supervisões, notificações, eventos a confirmar e inventário do mês |
+
+## Perfil Gerente
+
+- Entra pela tela de login normal, usa as telas da coordenação e escolhe a **Merenda Escolar** no topo (por enquanto só Salvador;
+  a lista fica em `UNIDADES_ATIVAS`, em `netlify/functions/api.js`).
+- Sempre começa em **Somente visualização**. Para gravar, precisa de **Habilitar edição**; o servidor também recusa sem isso.
+  Exportar e baixar arquivos funciona sem habilitar. Tem os mesmos limites da coordenação (não preenche no lugar da nutricionista).
+- A conta **não aparece em Configurações** e a coordenação não consegue criá-la nem alterá-la.
+- O que ela altera fica em `audit_logs` (`details.role = 'gerente'`), sem senhas e sem o conteúdo dos arquivos.
+- Em produção: aplicar a migration `20261229_09_perfil_gerente.sql` e rodar `npm run gerente:criar`. O comando pede nome, usuário e senha
+  (sem mostrar a senha), não acessa o banco e devolve o SQL para colar no SQL Editor. Para trocar a senha: `npm run gerente:senha`.
