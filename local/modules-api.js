@@ -50,6 +50,7 @@ function load() {
   if (modules.version < 4) migrateV4(modules);
   if (modules.version < 5) migrateV5(modules);
   ensureAdmProfile();
+  ensureGerenteProfile();
   return modules;
 }
 
@@ -236,7 +237,28 @@ function fail(status, message) {
 function actorFrom(headers) {
   const token = core.verifyToken({ headers });
   if (!token) return null;
-  return refs().profiles.find(profile => profile.id === token.sub && profile.active !== false) || null;
+  return core.effectiveActor(refs().profiles.find(profile => profile.id === token.sub && profile.active !== false));
+}
+
+// Rotas POST que só leem ou geram arquivo: a Gerente usa sem habilitar a edição.
+const READ_ONLY_POSTS = new Set([
+  "km/export", "exports/faturamento", "exports/inventario", "exports/km", "exports/eventos",
+  "orders/template", "orders/preview", "orders/older", "orders/export"
+]);
+
+function changesData(method, route) {
+  return method !== "GET" && !READ_ONLY_POSTS.has(route);
+}
+
+// Resumo do que a Gerente enviou, sem o conteúdo dos arquivos e com tamanho limitado.
+function auditDetails(body) {
+  const text = JSON.stringify(body, (key, value) => typeof value === "string" && value.length > 500 ? `${value.slice(0, 200)}… (${value.length} caracteres)` : value);
+  return text.length > 20000 ? { resumo: text.slice(0, 20000) } : { dados: JSON.parse(text) };
+}
+
+function auditEntityId(body, result) {
+  const id = body.id || body.orderId || body.schoolId || body.nutritionistId || result?.id || body.month;
+  return typeof id === "string" ? id : null;
 }
 
 function schoolIdsOf(nutritionistId) {
@@ -687,6 +709,16 @@ function ensureAdmProfile() {
   if (store.profiles.some(profile => profile.role === "adm")) return;
   const now = new Date().toISOString();
   store.profiles.push({ id: "adm", name: "ADM", username: "adm", password_hash: core.hashPassword("adm123"), role: "adm", active: true, created_at: now, updated_at: now });
+  flushStore();
+}
+
+// Gerente de teste, só na base local (gerente / gerente123). Em produção a conta nasce pelo banco (scripts/criar_gerente.js).
+function ensureGerenteProfile() {
+  if (!LOCAL) return;
+  const store = localStore();
+  if (store.profiles.some(profile => profile.role === "gerente")) return;
+  const now = new Date().toISOString();
+  store.profiles.push({ id: "gerente", name: "Gerente", username: "gerente", password_hash: core.hashPassword("gerente123"), role: "gerente", active: true, created_at: now, updated_at: now });
   flushStore();
 }
 
@@ -1613,6 +1645,8 @@ async function handleModules({ method, pathname, headers, body }) {
       const handler = handlers[`${method} ${route}`];
       if (!handler) return { status: 404, body: { error: "Rota não encontrada." } };
       const parsed = body ? JSON.parse(body) : {};
+      const writes = changesData(method, route);
+      if (writes) core.assertEditingEnabled(actor, headers);
       let result;
       try {
         result = await handler(actor, parsed);
@@ -1622,6 +1656,11 @@ async function handleModules({ method, pathname, headers, body }) {
         throw error;
       }
       await persist();
+      if (writes && actor.gerente) {
+        // a alteração já foi gravada: uma falha no registro não pode virar erro para quem salvou
+        try { await core.logAudit(core.supabase(), actor, "save", `modulos/${route}`, auditEntityId(parsed, result), auditDetails(parsed)); }
+        catch (error) { console.error("[registro] alteração da Gerente não registrada:", error.message); }
+      }
       if (!LOCAL) result = await remote.signFiles(JSON.parse(JSON.stringify(result ?? null)));
       return { status: 200, body: result };
     } catch (error) {
@@ -1631,4 +1670,4 @@ async function handleModules({ method, pathname, headers, body }) {
   });
 }
 
-module.exports = { handleModules, UPLOADS_DIR, LOCAL };
+module.exports = { handleModules, UPLOADS_DIR, LOCAL, prepareLocal: () => { if (LOCAL) load(); } };

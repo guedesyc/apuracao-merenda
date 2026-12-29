@@ -1266,3 +1266,16 @@ th.sortable.is-sorted .sort-arrow { opacity: 1; }
   /* tabelas que não viram cards (ex.: usuários em Configurações, aprovação em Eventos) rolam de lado em vez de vazar da tela */
   .table-wrap:not(:has(.responsive-table)) { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 }
+
+/* ---------- faixa da Gerente (Merenda Escolar + modo de visualização/edição) ---------- */
+.gerente-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 0 0 18px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: #fff; font-size: 14px; }
+.gerente-bar label { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 600; }
+.gerente-bar select { width: auto; min-width: 150px; }
+.gerente-mode { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.gerente-mode svg { width: 18px; height: 18px; flex: none; }
+.gerente-bar.is-editing { background: #fff7e0; border-color: #f0d58a; color: #5c4400; }
+@media (max-width: 640px) {
+  .gerente-bar label { flex: 1 1 100%; justify-content: space-between; }
+  .gerente-bar select { flex: 1; min-width: 0; }
+  .gerente-mode { margin-left: 0; flex: 1; }
+}

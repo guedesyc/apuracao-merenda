@@ -81,22 +81,76 @@ function verifyToken(event) {
   return data;
 }
 
+// Perfil "gerente": criado só pelo banco (scripts/criar_gerente.js). Trabalha com os poderes da coordenação,
+// entra em modo de visualização e só grava com a edição habilitada na tela (cabeçalho X-Modo-Edicao: 1).
+// A coordenação não vê essa conta nem consegue criá-la ou alterá-la.
+const GERENTE = "gerente";
+
+// Merendas Escolares que a Gerente pode escolher. Por enquanto só Salvador está ativa.
+const UNIDADES_ATIVAS = [{ id: "salvador", name: "Salvador" }];
+
+function effectiveActor(profile) {
+  if (!profile || profile.role !== GERENTE) return profile || null;
+  return { ...profile, role: "admin", gerente: true };
+}
+
+function assertEditingEnabled(actor, headers = {}) {
+  if (!actor?.gerente || String(headers["x-modo-edicao"] || headers["X-Modo-Edicao"] || "") === "1") return;
+  const error = new Error("Modo de visualização: habilite a edição para alterar.");
+  error.statusCode = 403;
+  throw error;
+}
+
 async function actorFromEvent(client, event) {
   const token = verifyToken(event);
   if (!token) return null;
   const { data, error } = await client.from("profiles").select("*").eq("id", token.sub).eq("active", true).maybeSingle();
   if (error) throw error;
-  return data || null;
+  return effectiveActor(data);
 }
 
 async function logAudit(client, actor, action, entity, entityId, details = {}) {
-  await client.from("audit_logs").insert({
+  const { error } = await client.from("audit_logs").insert({
     actor_id: actor?.id || null,
     action,
     entity,
     entity_id: entityId || null,
-    details
+    details: actor?.gerente ? { ...details, role: GERENTE, name: actor.name } : details
   });
+  if (error && actor?.gerente) console.error("[registro] alteração da Gerente não registrada:", error.message);
+}
+
+// O que mudou num salvamento de Configurações/Painel, para o registro da Gerente (senha nunca é registrada).
+function describeStateChanges(before, after) {
+  const changes = [];
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const compare = (kind, previous, next, fields) => {
+    const byId = new Map((previous || []).map(item => [item.id, item]));
+    for (const item of next || []) {
+      const old = byId.get(item.id);
+      const fieldsChanged = {};
+      for (const [field, read] of Object.entries(fields)) {
+        const from = old ? read(old) : null;
+        const to = read(item);
+        if (!same(from, to)) fieldsChanged[field] = { de: from ?? null, para: to ?? null };
+      }
+      if (kind === "usuario" && String(item.password || "").trim()) fieldsChanged.senha = "alterada";
+      if (Object.keys(fieldsChanged).length) changes.push({ tipo: kind, id: item.id, nome: item.shortName || item.name || item.label || "", campos: fieldsChanged });
+    }
+  };
+  const plain = names => Object.fromEntries(names.map(name => [name, item => item[name]]));
+  compare("usuario", before.users, after.users, { ...plain(["name", "username", "role"]), active: item => item.active !== false });
+  compare("escola", before.schools, after.schools, {
+    ...plain(["name", "shortName", "route", "company", "address"]),
+    active: item => item.active !== false,
+    nutritionistIds: item => [...(item.nutritionistIds || [])].sort()
+  });
+  compare("card", before.cards, after.cards, { ...plain(["number", "label", "description", "column"]), price: item => Number(item.price || 0) });
+  const keys = new Set([...Object.keys(before.settings || {}), ...Object.keys(after.settings || {})]);
+  for (const key of keys) {
+    if (!same(before.settings?.[key], after.settings?.[key])) changes.push({ tipo: "ajuste", id: key, de: before.settings?.[key] ?? null, para: after.settings?.[key] ?? null });
+  }
+  return changes;
 }
 
 async function selectAll(client, table, columns = "*") {
@@ -143,7 +197,7 @@ function publicUser(user) {
     name: user.name,
     username: user.username,
     password: "",
-    role: user.role,
+    role: user.gerente ? GERENTE : user.role,
     active: user.active
   };
 }
@@ -201,6 +255,7 @@ async function loadRelationalState(client, actor, options = {}) {
   return {
     version: 2,
     currentUser: publicUser(actor),
+    ...(actor.gerente ? { unidade: UNIDADES_ATIVAS[0].id, unidades: UNIDADES_ATIVAS } : {}),
     createdAt: "",
     updatedAt: new Date().toISOString(),
     settings,
@@ -227,7 +282,7 @@ async function loadRelationalState(client, actor, options = {}) {
       nutritionistIds: assignmentsBySchool.get(school.id) || []
     })),
     users: actor.role === "admin"
-      ? profiles.map(publicUser)
+      ? profiles.filter(profile => profile.role !== GERENTE).map(publicUser)
       : [publicUser(actor)],
     entries: entriesData
       .map(entry => ({
@@ -272,8 +327,12 @@ async function replaceRows(client, table, rows, conflictTarget) {
 
 function profileRowsFromDb(db, existingProfiles) {
   const existingById = new Map(existingProfiles.map(profile => [profile.id, profile]));
+  const reservedNames = new Set(existingProfiles.filter(profile => profile.role === GERENTE).map(profile => String(profile.username).trim().toLowerCase()));
+  const refuse = (statusCode, message) => { throw Object.assign(new Error(message), { statusCode }); };
   return (db.users || []).map(user => {
     const existing = existingById.get(user.id);
+    if (user.role === GERENTE || existing?.role === GERENTE) refuse(403, "Este perfil não pode ser criado nem alterado pelo sistema.");
+    if (reservedNames.has(String(user.username || "").trim().toLowerCase())) refuse(409, `O usuário "${user.username}" já está em uso. Escolha outro.`);
     const password = String(user.password || "").trim();
     return {
       id: user.id,
@@ -671,7 +730,7 @@ async function saveRelationalState(client, actor, db, options = {}) {
     await replaceRows(client, "monthly_closures", closureRowsFromDb(reconciledDb, actor), "month,nutritionist_id");
   }
 
-  if (!options.seed) await logAudit(client, actor, "save", "app_state", null, { role: actor.role });
+  if (!options.seed) await logAudit(client, actor, "save", "app_state", null, { role: actor.role, ...(options.changes ? { alteracoes: options.changes } : {}) });
 }
 
 function isCompleteEntry(entry) {
@@ -919,12 +978,15 @@ exports.handler = async event => {
     }
 
     if (event.httpMethod === "POST" && action === "save") {
+      assertEditingEnabled(actor, event.headers);
       const db = parseBody(event);
       if (!Array.isArray(db.schools) || !Array.isArray(db.entries) || !Array.isArray(db.users)) {
         return json(400, { error: "Formato de dados invalido." });
       }
       await assertFinalizedMonthsUnchanged(client, actor, db);
-      await saveRelationalState(client, actor, db);
+      // mês inexistente: compara só os cadastros e ajustes, sem baixar lançamentos
+      const changes = actor.gerente ? describeStateChanges(await loadRelationalState(client, actor, { months: ["0000-00"] }), db) : null;
+      await saveRelationalState(client, actor, db, { changes });
       return json(200, { ok: true });
     }
 
@@ -988,9 +1050,10 @@ exports.handler = async event => {
   }
 };
 
-exports._local = { verifyToken, hashPassword, createToken, publicUser, routeId };
+exports._local = { verifyToken, hashPassword, createToken, publicUser, routeId, supabase, effectiveActor, assertEditingEnabled, logAudit };
 
 exports._test = {
+  describeStateChanges,
   selectEntriesPaged,
   reconcileEntryIds,
   entryIdsWithChangedQuantities,

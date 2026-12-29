@@ -128,6 +128,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+if (LOCAL) modulesApi.prepareLocal();
 server.listen(PORT, () => {
   console.log(`Sistema de apuracao rodando em http://localhost:${PORT}${LOCAL ? "  [MODO LOCAL - sem Supabase/Hostinger]" : ""}`);
 });
