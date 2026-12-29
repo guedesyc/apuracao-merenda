@@ -296,7 +296,7 @@ async function ensureEditing(path, options) {
     yesLabel: "Habilitar e gravar",
     noLabel: "Não gravar"
   });
-  if (!accepted) throw new Error("Nada foi gravado: você está em modo de visualização");
+  if (!accepted) throw Object.assign(new Error("Nada foi gravado: você está em modo de visualização"), { viewOnly: true });
   setEditing(true);
 }
 
@@ -315,9 +315,32 @@ function gerenteBar() {
   return `<div class="gerente-bar ${state.editing ? "is-editing" : ""}" id="gerente-bar" role="region" aria-label="Gerente">${gerenteBarContent()}</div>`;
 }
 
-// Troca só a faixa, sem redesenhar a tela: o que já foi digitado continua lá.
+// Painel e Configurações mudam os cadastros direto na tela: enquanto a Gerente só visualiza, esses campos ficam travados.
+// (Mês e filtros continuam livres; nos outros módulos, a pergunta aparece ao salvar.)
+const VIEW_LOCKED = "#working-days, #save-period, #add-user, #add-adm, #add-qualidade, #add-manutencao, #add-school, [data-user-field], [data-delete-user], [data-school-field], [data-school-route], [data-school-nutritionist]";
+
+function applyViewLock() {
+  if (!state.user?.gerente) return;
+  if (state.editing) {
+    document.querySelectorAll("[data-view-locked]").forEach(element => {
+      element.disabled = false;
+      element.removeAttribute("data-view-locked");
+      element.removeAttribute("title");
+    });
+    return;
+  }
+  document.querySelectorAll(VIEW_LOCKED).forEach(element => {
+    if (element.disabled) return;
+    element.disabled = true;
+    element.dataset.viewLocked = "1";
+    element.title = "Somente visualização: habilite a edição no topo para alterar";
+  });
+}
+
+// Troca só a faixa e as travas, sem redesenhar a tela: o que já foi digitado continua lá.
 function setEditing(value) {
   state.editing = value;
+  applyViewLock();
   const bar = $("#gerente-bar");
   if (!bar) return;
   bar.classList.toggle("is-editing", value);
@@ -483,7 +506,14 @@ async function saveDb(message = "Salvo.") {
     clearLocalDraft();
     state.message = message;
   } catch (error) {
-    state.message = `Nao foi possivel salvar: ${error.message}. O preenchimento continua nesta tela; tente Salvar novamente antes de sair.`;
+    if (error.viewOnly) {
+      // Gerente recusou: descarta a mudança da tela, para ela não ir junto num salvamento futuro.
+      const selectedMonth = state.selectedMonth;
+      state.db = await api("/api/data").catch(() => state.db);
+      state.selectedMonth = selectedMonth;
+      clearLocalDraft();
+      state.message = `${error.message}.`;
+    } else state.message = `Nao foi possivel salvar: ${error.message}. O preenchimento continua nesta tela; tente Salvar novamente antes de sair.`;
   } finally {
     state.isSaving = false;
     render();
@@ -654,6 +684,7 @@ function shell(content) {
     });
   });
   bindGerenteBar();
+  applyViewLock();
   $("#collapse-sidebar").addEventListener("click", () => {
     const shellEl = document.querySelector(".app-shell");
     shellEl.classList.toggle("is-collapsed");
@@ -1745,7 +1776,14 @@ function renderConfig() {
   document.querySelectorAll("[data-user-field]").forEach(input => {
     input.addEventListener("change", event => {
       const user = state.db.users.find(item => item.id === event.target.dataset.user);
-      user[event.target.dataset.userField] = event.target.value;
+      const field = event.target.dataset.userField;
+      if (field !== "password" && !event.target.value.trim()) {
+        // sem nome, a pessoa aparece como "?" em todos os módulos
+        event.target.value = user[field];
+        toast(field === "name" ? "O nome não pode ficar vazio. Se a pessoa saiu, use Desativar." : "O usuário não pode ficar vazio.", "error");
+        return;
+      }
+      user[field] = event.target.value;
       saveDb("Dados da nutricionista atualizados.");
     });
   });
